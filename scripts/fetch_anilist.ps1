@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$base = 'C:\Users\ZhuanZ（无密码）\Doubao\chats\2026-12-09\new-chat\番剧数据可视化'
+$base = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $raw  = Join-Path $base 'data\raw'
 New-Item -ItemType Directory -Force -Path $raw | Out-Null
 
