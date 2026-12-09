@@ -104,6 +104,14 @@
   .tjp{display:block;font-size:11px;color:#94A3B8;margin-top:1px;}
   .score{font-variant-numeric:tabular-nums;font-weight:600;}
   .empty{padding:26px;text-align:center;color:var(--sub);font-size:13px;}
+  .more{padding:13px;text-align:center;border-top:1px solid #F4F7FB;display:flex;gap:10px;justify-content:center;align-items:center;}
+  .more button{
+    border:1px solid var(--line);background:#fff;color:#475569;cursor:pointer;
+    padding:7px 16px;border-radius:9px;font-size:12.5px;font-family:inherit;
+  }
+  .more button:hover{color:var(--brand);border-color:#BFD3F5;}
+  .more button.ghost{background:transparent;border-color:transparent;color:var(--brand);}
+  .more .done{font-size:12px;color:var(--sub);}
   footer{margin-top:18px;font-size:11.5px;color:var(--sub);line-height:1.8;}
   @media (max-width:900px){
     .grid{grid-template-columns:1fr;}
@@ -1634,6 +1642,10 @@ function texts(a) {
   $('cond').textContent = conds.length ? '当前条件：' + conds.join(' · ') : '当前为全部样本';
 }
 
+const PAGE = 50;          // 结果表首屏条数
+let shown = PAGE;         // 当前已展示条数
+let lastSig = '';         // 上次渲染时的筛选条件签名，用于判断是否需要重置分页
+
 function table(rows) {
   const box = $('table-box');
   $('count').textContent = `命中 ${rows.length} 部 / 共 ${DATA.length} 部`;
@@ -1641,7 +1653,8 @@ function table(rows) {
     box.innerHTML = '<div class="empty">没有符合当前条件的作品，试试放宽筛选</div>';
     return;
   }
-  const list = rows.slice().sort((a, b) => (b.sc ?? -1) - (a.sc ?? -1)).slice(0, 40);
+  const all = rows.slice().sort((a, b) => (b.sc ?? -1) - (a.sc ?? -1));
+  const list = all.slice(0, shown);
   let html = '<table><thead><tr><th>作品</th><th>年份</th><th>季度</th><th>评分</th><th>话数</th><th>制作公司</th><th>原作</th></tr></thead><tbody>';
   list.forEach(r => {
     const name = r.n || r.jp;
@@ -1655,8 +1668,22 @@ function table(rows) {
     </tr>`;
   });
   html += '</tbody></table>';
-  if (rows.length > 40) html += `<div class="empty" style="padding:12px">仅展示评分最高的 40 部，共命中 ${rows.length} 部</div>`;
+
+  // 底部：未展示完时给「显示更多 / 显示全部」，全部展示后给一行提示
+  if (all.length > shown) {
+    html += `<div class="more">
+      <button id="more-btn">显示更多（已显示 ${list.length} / ${all.length}）</button>
+      <button id="all-btn" class="ghost">显示全部</button>
+    </div>`;
+  } else if (all.length > PAGE) {
+    html += `<div class="more"><span class="done">已显示全部 ${all.length} 部</span></div>`;
+  }
   box.innerHTML = html;
+
+  const moreBtn = document.getElementById('more-btn');
+  if (moreBtn) moreBtn.addEventListener('click', () => { shown += PAGE; table(filtered()); });
+  const allBtn = document.getElementById('all-btn');
+  if (allBtn) allBtn.addEventListener('click', () => { shown = all.length; table(filtered()); });
 }
 
 function esc(s) {
@@ -1664,8 +1691,20 @@ function esc(s) {
 }
 
 /* ---------------- 渲染主流程 ---------------- */
-let raf = null;
+let timer = null;
+
+// 把当前筛选条件压成签名：条件一变，结果表的分页就回到首屏
+function sigOf() {
+  return JSON.stringify([
+    state.q, [...state.years].sort(), [...state.seasons].sort(),
+    [...state.genres].sort(), [...state.sources].sort(),
+    state.studio, state.minScore
+  ]);
+}
+
 function render() {
+  const sig = sigOf();
+  if (sig !== lastSig) { shown = PAGE; lastSig = sig; }
   const rows = filtered();
   const a = aggregate(rows);
   paint(a);
@@ -1673,8 +1712,10 @@ function render() {
   table(rows);
 }
 function schedule() {
-  if (raf) cancelAnimationFrame(raf);
-  raf = requestAnimationFrame(render);
+  // 16ms 防抖：打字时不必每键全量重绘；用 setTimeout 而非 requestAnimationFrame，
+  // 避免页面在后台标签页时被节流、导致筛选看起来没反应
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(render, 16);
 }
 
 /* ---------------- 控件初始化 ---------------- */
