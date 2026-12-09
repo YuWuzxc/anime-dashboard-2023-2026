@@ -150,6 +150,7 @@ def main():
         rows.append({
             "id": r["id"],
             "idMal": r.get("idMal"),
+            "AniListID": r["id"],
             "中文名": clean_cn(b.get("cn") or "") or cn_synonym(r),
             "日文名": (r["title"].get("native") or "").strip(),
             "罗马音": (r["title"].get("romaji") or "").strip(),
@@ -193,7 +194,8 @@ def main():
     df.insert(0, "序号", range(1, len(df) + 1))
 
     # 只保留对外公开的 23 列：内部调试字段（英文名、匹配度等）不进入交付数据
-    cols = ["序号", "中文名", "日文名", "罗马音", "年份", "季度", "季度标签", "开播日期",
+    # 第 2 列放 AniListID：图表与看板据此跳到 anilist.co/anime/{id}，也方便回溯原始响应
+    cols = ["序号", "AniListID", "中文名", "日文名", "罗马音", "年份", "季度", "季度标签", "开播日期",
             "开播月份", "状态", "话数", "单集分钟", "全球评分", "B站评分", "B站评分人数",
             "题材", "原作类型", "主制作公司", "制作公司", "公司数", "热度", "收藏", "B站标签"]
     out = df[cols]

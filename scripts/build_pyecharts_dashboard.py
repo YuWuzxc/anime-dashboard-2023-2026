@@ -86,6 +86,8 @@ def to_records(df: pd.DataFrame) -> list:
             "jp": jp,
             "ro": ro,
             "k": search_key(cn, jp, ro),
+            # AniList 条目 id：结果表点作品名时跳 anilist.co/anime/{id}
+            "aid": int(r.AniListID) if not pd.isna(r.AniListID) else None,
             "y": int(r.年份),
             "s": r.季度,
             "sc": None if pd.isna(r.全球评分) else round(float(r.全球评分), 1),
@@ -474,6 +476,11 @@ TEMPLATE = r"""<!DOCTYPE html>
   tbody td:first-child{padding-left:18px;}
   tbody tr:hover td{background:#FAFCFF;}
   .tname{font-weight:500;color:var(--ink);}
+  .tname a{color:inherit;text-decoration:none;border-bottom:1px solid transparent;transition:color .15s,border-color .15s;}
+  .tname a:hover{color:var(--brand);border-bottom-color:#BFD3F5;}
+  .tname .ext{font-style:normal;font-size:9px;color:#CBD5E1;margin-left:3px;vertical-align:super;}
+  .tname a:hover .ext{color:var(--brand);}
+  .tip{font-weight:400;font-size:11.5px;color:#94A3B8;margin-left:8px;}
   .tjp{display:block;font-size:11px;color:#94A3B8;margin-top:1px;}
   .score{font-variant-numeric:tabular-nums;font-weight:600;}
   .empty{padding:26px;text-align:center;color:var(--sub);font-size:13px;}
@@ -559,7 +566,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 
   <section class="result">
     <div class="head">
-      <h3>筛选结果</h3>
+      <h3>筛选结果<span class="tip">点击作品名可在 AniList 查看详情</span></h3>
       <span class="count" id="count"></span>
     </div>
     <div id="table-box"></div>
@@ -760,8 +767,12 @@ function table(rows) {
   list.forEach(r => {
     const name = r.n || r.jp;
     const jp = r.n && r.jp && r.n !== r.jp ? `<span class="tjp">${r.jp}</span>` : '';
+    const url = r.aid ? `https://anilist.co/anime/${r.aid}/` : '';
+    const nameHtml = url
+      ? `<a href="${url}" target="_blank" rel="noopener noreferrer" title="在 AniList 查看详情">${esc(name)}<i class="ext">↗</i></a>`
+      : esc(name);
     html += `<tr>
-      <td><span class="tname">${esc(name)}</span>${jp}</td>
+      <td><span class="tname">${nameHtml}</span>${jp}</td>
       <td>${r.y}</td><td>${r.s}</td>
       <td class="score">${r.sc === null ? '–' : r.sc.toFixed(1)}</td>
       <td>${r.ep === null ? '–' : r.ep}</td>
