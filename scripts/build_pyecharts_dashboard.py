@@ -456,14 +456,37 @@ TEMPLATE = r"""<!DOCTYPE html>
     font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;
   }
-  .wrap{max-width:1200px;margin:0 auto;padding:30px 22px 44px;}
+  .wrap{max-width:1460px;margin:0 auto;padding:26px 22px 44px;}
   header h1{font-size:25px;margin:0 0 6px;letter-spacing:.4px;}
   header p{margin:0;color:var(--sub);font-size:12.5px;line-height:1.7;}
+
+  /* 布局：左侧悬浮筛选栏 + 右侧内容 */
+  .layout{display:flex;gap:16px;align-items:flex-start;}
+  .content{flex:1;min-width:0;}
 
   /* 筛选区 */
   .panel{
     background:var(--card);border:1px solid var(--line);border-radius:16px;
-    padding:16px 18px 14px;margin:18px 0 14px;
+    padding:15px 15px 13px;
+  }
+  .side{
+    position:sticky;top:14px;flex:0 0 288px;width:288px;
+    max-height:calc(100vh - 28px);overflow-y:auto;
+    display:flex;flex-direction:column;gap:13px;
+    box-shadow:0 8px 24px rgba(15,23,42,.06);
+  }
+  .side::-webkit-scrollbar{width:6px;}
+  .side::-webkit-scrollbar-thumb{background:#DDE5F0;border-radius:3px;}
+  .field{display:flex;flex-direction:column;gap:7px;}
+  .side .label{min-width:0;}
+  .side .search{width:100%;min-width:0;flex:none;}
+  .side select{width:100%;max-width:none;}
+  .side .reset{width:100%;}
+  .side .chip{padding:4px 8px;font-size:11.5px;}
+  .side .chips{gap:5px;}
+  .cond{
+    font-size:11.5px;color:var(--sub);line-height:1.65;
+    border-top:1px dashed var(--line);padding-top:10px;
   }
   .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;}
   .row:last-child{margin-bottom:0;}
@@ -509,7 +532,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .kpi em{font-size:12px;font-style:normal;color:var(--sub);margin-left:3px;}
 
   /* 图表 */
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(410px,1fr));gap:14px;}
   .card{
     background:var(--card);border:1px solid var(--line);border-radius:16px;
     padding:15px 18px 8px;box-shadow:0 1px 2px rgba(15,23,42,.03);
@@ -552,7 +575,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   .more button.ghost{background:transparent;border-color:transparent;color:var(--brand);}
   .more .done{font-size:12px;color:var(--sub);}
   footer{margin-top:18px;font-size:11.5px;color:var(--sub);line-height:1.8;}
-  @media (max-width:900px){
+  @media (max-width:1100px){
+    .layout{flex-direction:column;}
+    .side{position:static;flex:1 1 auto;width:100%;max-height:none;box-shadow:none;}
     .grid{grid-template-columns:1fr;}
     .kpis{grid-template-columns:repeat(2,1fr);}
   }
@@ -565,13 +590,24 @@ TEMPLATE = r"""<!DOCTYPE html>
     <p>样本 807 部日本 TV 动画｜数据来源：AniList API + 哔哩哔哩番剧搜索接口｜评分为 AniList 社区评分（10 分制）｜支持关键词检索与多维筛选</p>
   </header>
 
-  <section class="panel">
-    <div class="row">
+  <div class="layout">
+  <aside class="panel side">
+    <div class="field">
       <div class="search">
         <span>🔍</span>
-        <input id="q" type="search" placeholder="检索番剧：中文名 / 日文名 / 罗马音，如「葬送」「SnK」"/>
+        <input id="q" type="search" placeholder="检索：中文名/日文名/罗马音"/>
       </div>
+    </div>
+    <div class="field"><span class="label">年份</span><div class="chips" id="years"></div></div>
+    <div class="field"><span class="label">季度</span><div class="chips" id="seasons"></div></div>
+    <div class="field"><span class="label">题材</span><div class="chips" id="genres"></div></div>
+    <div class="field"><span class="label">原作</span><div class="chips" id="sources"></div></div>
+    <div class="field">
+      <span class="label">制作公司</span>
       <select id="studio"><option value="">全部制作公司</option></select>
+    </div>
+    <div class="field">
+      <span class="label">评分下限</span>
       <select id="minscore">
         <option value="0">不限评分</option>
         <option value="6">评分 ≥ 6.0</option>
@@ -579,14 +615,12 @@ TEMPLATE = r"""<!DOCTYPE html>
         <option value="7.5">评分 ≥ 7.5</option>
         <option value="8">评分 ≥ 8.0</option>
       </select>
-      <button class="reset" id="reset">清空条件</button>
     </div>
-    <div class="row"><span class="label">年份</span><div class="chips" id="years"></div>
-      <span class="label" style="margin-left:8px">季度</span><div class="chips" id="seasons"></div></div>
-    <div class="row"><span class="label">题材</span><div class="chips" id="genres"></div></div>
-    <div class="row"><span class="label">原作</span><div class="chips" id="sources"></div>
-      <span class="hint" id="cond" style="margin-left:8px"></span></div>
-  </section>
+    <button class="reset" id="reset">清空条件</button>
+    <div class="cond" id="cond">当前为全部样本</div>
+  </aside>
+
+  <main class="content">
 
   <div class="kpis">
     <div class="kpi"><span>作品数</span><strong id="k-n">–<em>部</em></strong></div>
@@ -640,6 +674,8 @@ TEMPLATE = r"""<!DOCTYPE html>
     口径说明：评分缺失的作品不参与均分与分布统计；题材为多标签，覆盖率之和大于 100%；
     2026 年秋冬档部分作品尚未开播；中文译名仅覆盖已引进作品，无译名时显示日文原名。
   </footer>
+  </main>
+  </div>
 </div>
 
 <script>
