@@ -142,6 +142,16 @@ def studio_top(df: pd.DataFrame, k: int = 10):
     return list(cnt.index), [int(v) for v in cnt.values]
 
 
+def top_score_rows(df: pd.DataFrame, k: int = 10):
+    """评分最高的 k 部：只统计有评分的，并列时按热度（popularity）降序。"""
+    d = df[df["全球评分"].notna()].sort_values(["全球评分", "热度"], ascending=False).head(k)
+    names = [cn if isinstance(cn, str) and cn else jp for cn, jp in zip(d["中文名"], d["日文名"])]
+    # 用字符串保留一位小数：前端深拷贝 option 时函数型 formatter 会被 JSON 丢掉，
+    # 而数值 9 会被渲染成「9」，与表格里的「9.0」对不上
+    scores = [f"{float(v):.1f}" for v in d["全球评分"]]
+    return names, scores
+
+
 def source_pie(df: pd.DataFrame):
     """原作类型构成。"""
     vc = df["原作类型"].fillna("未知").value_counts()
@@ -292,6 +302,53 @@ def chart_studio(df: pd.DataFrame) -> Bar:
     return bar
 
 
+def chart_top_score(df: pd.DataFrame) -> Bar:
+    """评分 Top10（横向条形）。点击柱条由前端打开对应 AniList 页面。"""
+    names, scores = top_score_rows(df)
+    nums = [float(x) for x in scores]
+    lo = max(0, min(nums) - 0.5) if nums else 0
+    bar = (
+        Bar(init_opts=opts.InitOpts(width="100%", height="360px", bg_color="transparent"))
+        .add_xaxis(names[::-1])
+        .add_yaxis(
+            "评分",
+            scores[::-1],
+            itemstyle_opts=opts.ItemStyleOpts(color=C_ORANGE, border_radius=[0, 4, 4, 0]),
+            label_opts=opts.LabelOpts(
+                is_show=True, position="right", font_size=11, color="#475569", formatter="{c}"
+            ),
+            bar_max_width=13,
+        )
+        .reversal_axis()
+        .set_global_opts(
+            xaxis_opts=opts.AxisOpts(
+                name="全球评分",
+                name_location="middle",
+                name_gap=24,
+                min_=lo,
+                max_=10,
+                axislabel_opts=opts.LabelOpts(font_size=9, color="#94A3B8"),
+                splitline_opts=opts.SplitLineOpts(linestyle_opts=opts.LineStyleOpts(color="#F1F5F9")),
+            ),
+            yaxis_opts=opts.AxisOpts(axislabel_opts=opts.LabelOpts(font_size=10.5, color="#475569")),
+            legend_opts=opts.LegendOpts(is_show=False),
+            tooltip_opts=opts.TooltipOpts(
+                trigger="axis", axis_pointer_type="shadow",
+                formatter="{b}<br/>评分 {c}　<span style='color:#94A3B8'>点击打开 AniList</span>",
+            ),
+        )
+    )
+    bar.options["grid"] = {"left": 176, "right": 60, "top": 18, "bottom": 38}
+    # 日文标题较长，超宽就省略号截断（LabelOpts 不接受 width/overflow，只能改原始 option）
+    yax = bar.options["yAxis"]
+    node = yax[0] if isinstance(yax, list) else yax
+    node["axisLabel"] = {
+        "fontSize": 10.5, "color": "#475569",
+        "width": 156, "overflow": "truncate", "ellipsis": "…",
+    }
+    return bar
+
+
 def chart_source(df: pd.DataFrame) -> Pie:
     names, values = source_pie(df)
     return (
@@ -345,6 +402,7 @@ def main():
         ("c_genre", chart_genre(df)),
         ("c_studio", chart_studio(df)),
         ("c_source", chart_source(df)),
+        ("c_top", chart_top_score(df)),
     ]
     charts = {}
     for cid, c in built:
@@ -367,6 +425,7 @@ def main():
     page = page.replace("__GENRE_CHART__", charts["c_genre"])
     page = page.replace("__STUDIO_CHART__", charts["c_studio"])
     page = page.replace("__SOURCE_CHART__", charts["c_source"])
+    page = page.replace("__TOP_CHART__", charts["c_top"])
     page = page.replace("__KPI__", json.dumps(kpi, ensure_ascii=False))
 
     OUT.write_text(page, encoding="utf-8")
@@ -539,28 +598,33 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div class="grid">
     <section class="card wide">
       <h3>季度产量与平均分 <span class="meta" id="m-season"></span></h3>
-      <p class="hint">柱为当季作品数（左轴），折线为当季平均分（右轴）</p>
+      <p class="hint">柱为当季作品数（左轴），折线为当季平均分（右轴）｜<b>点击柱条下钻到该季度</b></p>
       __SEASON_CHART__
     </section>
     <section class="card">
       <h3>评分分布 <span class="meta" id="m-score"></span></h3>
-      <p class="hint">按 0.5 分一箱统计，可看口碑集中度与长尾</p>
+      <p class="hint">按 0.5 分一箱统计，可看口碑集中度与长尾｜<b>点击柱条筛出该分数段</b></p>
       __SCORE_CHART__
     </section>
     <section class="card">
       <h3>题材覆盖 Top10 <span class="meta" id="m-genre"></span></h3>
-      <p class="hint">多标签口径：一部作品可属多个题材，故为覆盖率</p>
+      <p class="hint">多标签口径：一部作品可属多个题材，故为覆盖率｜<b>点击柱条选中该题材</b></p>
       __GENRE_CHART__
     </section>
     <section class="card">
       <h3>制作公司产量 Top10 <span class="meta" id="m-studio"></span></h3>
-      <p class="hint">仅统计有主制作公司的记录</p>
+      <p class="hint">仅统计有主制作公司的记录｜<b>点击柱条筛出该公司</b></p>
       __STUDIO_CHART__
     </section>
     <section class="card">
       <h3>原作类型构成 <span class="meta" id="m-source"></span></h3>
       <p class="hint">改编与原创的比例关系</p>
       __SOURCE_CHART__
+    </section>
+    <section class="card wide">
+      <h3>评分 Top10 作品 <span class="meta" id="m-top"></span></h3>
+      <p class="hint">按全球评分排序，同分看热度｜<b>点击柱条在新标签打开 AniList 详情页</b></p>
+      __TOP_CHART__
     </section>
   </div>
 
@@ -593,7 +657,8 @@ const state = {
   genres: new Set(),
   sources: new Set(),
   studio: '',
-  minScore: 0
+  minScore: 0,
+  bin: null          // 评分分布下钻：[lo, hi)，null 表示不限
 };
 
 /* ---------------- 工具 ---------------- */
@@ -617,6 +682,7 @@ function filtered() {
     if (state.sources.size && !state.sources.has(r.src)) return false;
     if (state.studio && r.stu !== state.studio) return false;
     if (state.minScore && !(r.sc !== null && r.sc >= state.minScore)) return false;
+    if (state.bin && !(r.sc !== null && r.sc >= state.bin[0] && r.sc < state.bin[1])) return false;
     if (state.genres.size && !r.g.some(g => state.genres.has(g))) return false;
     if (q) {
       const hay = (r.k || ((r.n + ' ' + r.jp + ' ' + r.ro).toLowerCase()));
@@ -640,11 +706,12 @@ function aggregate(rows) {
   // 季度：按当前已选年份展开，未选年份则展开全部 4 年
   const ySel = [...state.years];
   const yearsForAxis = ySel.length ? ySel : YEARS;
-  const labels = [], counts = [], avgs = [];
+  const labels = [], counts = [], avgs = [], labelMeta = [];
   yearsForAxis.slice().sort().forEach(y => {
     SEASONS.forEach(s => {
       const sub = rows.filter(r => String(r.y) === y && r.s === s);
       labels.push(y.slice(-2) + SHORT[s]);
+      labelMeta.push([y, s]);
       counts.push(sub.length);
       const ss = sub.map(r => r.sc).filter(v => v !== null);
       avgs.push(ss.length ? +(ss.reduce((a, b) => a + b, 0) / ss.length).toFixed(2) : null);
@@ -672,8 +739,13 @@ function aggregate(rows) {
   const pc = {};
   rows.forEach(r => { const k = r.src || '未知'; pc[k] = (pc[k] || 0) + 1; });
 
+  // 评分 Top10 作品（同分按名称稳定排序）
+  const topRows = rows.filter(r => r.sc !== null)
+    .sort((a, b) => (b.sc - a.sc) || (a.n || a.jp).localeCompare(b.n || b.jp, 'zh'))
+    .slice(0, 10);
+
   return { n, avg, median, n8, rate8: scores.length ? n8 / scores.length * 100 : 0,
-           labels, counts, avgs, bins, gTop, sTop, pc };
+           labels, counts, avgs, labelMeta, bins, gTop, sTop, pc, topRows };
 }
 
 /* ---------------- 图表更新 ---------------- */
@@ -685,11 +757,15 @@ function inst(id) {
   return dom ? echarts.getInstanceByDom(dom) : null;
 }
 
-const CHART_IDS = ['c_season', 'c_score', 'c_genre', 'c_studio', 'c_source'];
+const CHART_IDS = ['c_season', 'c_score', 'c_genre', 'c_studio', 'c_source', 'c_top'];
 const BASE = {};
+let LAST_META = [];
+let LAST_COUNTS = [];   // 季度图当前类目对应的 [年, 季]
+let TOPROWS = [];     // 评分 Top10 当前（已反转）的记录，点击时按 dataIndex 取
 CHART_IDS.forEach(id => {
   const i = inst(id);
   if (i) BASE[id] = JSON.parse(JSON.stringify(i.getOption()));
+  if (i) i.getZr().setCursorStyle('pointer');   // 图表可点击，鼠标呈手型
 });
 
 function apply(id, mutate) {
@@ -724,6 +800,20 @@ function paint(a) {
       .sort((x, y) => y[1] - x[1])
       .map(([k, v]) => ({ name: k, value: v }));
   });
+
+  // 评分 Top10：横向条形，ECharts 类目自下而上，故反转
+  const tr = a.topRows.slice().reverse();
+  TOPROWS = tr;
+  apply('c_top', o => {
+    o.yAxis[0].data = tr.map(r => r.n || r.jp);
+    o.series[0].data = tr.map(r => r.sc.toFixed(1));
+    // 分数普遍集中在高位，动态收窄坐标轴起点，否则柱子长度都一样看不出差距
+    o.xAxis[0].min = tr.length ? Math.max(0, Math.floor(Math.min(...tr.map(r => r.sc)) * 2) / 2 - 0.5) : 0;
+    o.xAxis[0].max = 10;
+  });
+
+  LAST_META = a.labelMeta;
+  LAST_COUNTS = a.counts;    // 空季度柱不响应点击   // 季度柱点击时用 dataIndex 找回「年 + 季」
 }
 
 /* ---------------- 文案与表格 ---------------- */
@@ -738,6 +828,8 @@ function texts(a) {
   $('m-genre').textContent = a.gTop.length ? `首位：${a.gTop[0][0]}（${a.gTop[0][1]} 部）` : '';
   $('m-studio').textContent = a.sTop.length ? `首位：${a.sTop[0][0]}（${a.sTop[0][1]} 部）` : '';
   $('m-source').textContent = a.pc['漫画改编'] ? `漫画改编占 ${pct(a.pc['漫画改编'], a.n)}%` : '';
+  $('m-top').textContent = a.topRows.length
+    ? `榜首：${a.topRows[0].n || a.topRows[0].jp}（${a.topRows[0].sc.toFixed(1)} 分）` : '';
 
   const conds = [];
   if (state.q.trim()) conds.push(`关键词「${state.q.trim()}」`);
@@ -747,6 +839,7 @@ function texts(a) {
   if (state.sources.size) conds.push([...state.sources].join('/'));
   if (state.studio) conds.push(state.studio);
   if (state.minScore) conds.push('评分≥' + state.minScore);
+  if (state.bin) conds.push(`评分 ${state.bin[0]}–${state.bin[1]}`);
   $('cond').textContent = conds.length ? '当前条件：' + conds.join(' · ') : '当前为全部样本';
 }
 
@@ -810,7 +903,7 @@ function sigOf() {
   return JSON.stringify([
     state.q, [...state.years].sort(), [...state.seasons].sort(),
     [...state.genres].sort(), [...state.sources].sort(),
-    state.studio, state.minScore
+    state.studio, state.minScore, state.bin ? state.bin.join('-') : ''
   ]);
 }
 
@@ -899,6 +992,78 @@ function toggle(set, val, box, label) {
   if (!set.size) [...box.children].forEach(c => { if (c.textContent === '全部') c.classList.add('on'); });
 }
 
+/* ---------------- 图表点击：联动与下钻 ---------------- */
+/* 让筛选按钮组跟着 state 亮灭：图上下钻后，上方 chips 也要同步 */
+function syncChips(box, set) {
+  [...box.children].forEach(c => {
+    const on = c.textContent === '全部' ? set.size === 0 : set.has(c.textContent);
+    c.classList.toggle('on', on);
+  });
+}
+
+function selectStudio(name) {
+  const sel = $('studio');
+  // 下钻出来的公司可能不在下拉的 Top30 里，缺了就补一个选项
+  if (name && ![...sel.options].some(o => o.value === name)) {
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name;
+    sel.appendChild(o);
+  }
+  sel.value = name || '';
+}
+
+const BINS = Array.from({ length: N_BINS }, (_, i) => [3.5 + i * 0.5, 4 + i * 0.5]);
+
+function onChart(id, fn) {
+  const i = inst(id);
+  if (i) i.on('click', fn);
+}
+
+// 季度柱 → 下钻到「该年该季」；再点同一根柱回到全部
+onChart('c_season', p => {
+  const meta = LAST_META[p.dataIndex];
+  if (!meta || !LAST_COUNTS[p.dataIndex]) return;   // 空季度不响应，免得点了只剩空表
+  const [y, s] = meta;
+  const same = state.years.size === 1 && state.years.has(String(y))
+            && state.seasons.size === 1 && state.seasons.has(s);
+  state.years.clear(); state.seasons.clear();
+  if (!same) { state.years.add(String(y)); state.seasons.add(s); }
+  syncChips($('years'), state.years);
+  syncChips($('seasons'), state.seasons);
+  schedule();
+});
+
+// 评分分布柱 → 只看该分数段；再点同一根柱取消
+onChart('c_score', p => {
+  const b = BINS[p.dataIndex];
+  if (!b) return;
+  state.bin = (state.bin && state.bin[0] === b[0]) ? null : b;
+  schedule();
+});
+
+// 题材柱 → 选中/取消该题材（和题材 chips 同一份状态，双向同步）
+onChart('c_genre', p => {
+  const box = $('genres');
+  if (![...box.children].some(c => c.textContent === p.name)) return;
+  toggle(state.genres, p.name, box, p.name);
+  schedule();
+});
+
+// 公司柱 → 下拉框筛出该公司；再点同一根柱取消
+onChart('c_studio', p => {
+  if (!p.name) return;
+  state.studio = state.studio === p.name ? '' : p.name;
+  selectStudio(state.studio);
+  schedule();
+});
+
+// 评分 Top10 柱 → 新标签打开该作品的 AniList 详情页
+onChart('c_top', p => {
+  const r = TOPROWS[p.dataIndex];
+  if (r && r.aid) window.open(`https://anilist.co/anime/${r.aid}/`, '_blank', 'noopener');
+});
+
 $('q').addEventListener('input', e => { state.q = e.target.value; schedule(); });
 $('studio').addEventListener('change', e => { state.studio = e.target.value; schedule(); });
 $('minscore').addEventListener('change', e => { state.minScore = parseFloat(e.target.value); schedule(); });
@@ -907,13 +1072,14 @@ $('reset').addEventListener('click', () => {
   state.years.clear(); state.seasons.clear(); state.genres.clear(); state.sources.clear();
   state.studio = ''; $('studio').value = '';
   state.minScore = 0; $('minscore').value = '0';
+  state.bin = null;
   document.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
   document.querySelectorAll('.chip').forEach(c => { if (c.textContent === '全部') c.classList.add('on'); });
   schedule();
 });
 
 window.addEventListener('resize', () => {
-  ['c_season','c_score','c_genre','c_studio','c_source'].forEach(id => {
+  ['c_season','c_score','c_genre','c_studio','c_source','c_top'].forEach(id => {
     const i = inst(id);
     if (i) i.resize();
   });
