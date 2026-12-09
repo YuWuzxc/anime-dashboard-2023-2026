@@ -34,6 +34,7 @@ from pyecharts.globals import CurrentConfig
 ROOT = Path(__file__).resolve().parent.parent
 CSV = ROOT / "data" / "anime_2023_2026.csv"
 MEDIA = ROOT / "data" / "anime_media.json"      # 悬停卡用的封面与简介（fetch_media.py 产出）
+ZH = ROOT / "data" / "anime_zh.json"           # 中文标题与中文简介（translate_media.py 产出）
 OUT = ROOT / "日本新番数据看板_pyecharts.html"
 
 # 配色：主蓝、辅浅蓝、青绿、橙、紫
@@ -68,24 +69,58 @@ def search_key(cn: str, jp: str, ro: str) -> str:
 
 # ---------------------------------------------------------------- 数据准备
 def load_data() -> pd.DataFrame:
-    """读取 CSV，并把「题材」拆成列表，便于按题材筛选与统计。"""
+    """读取 CSV，并把「题材」拆成列表，便于按题材筛选与统计。
+
+    另算一列「显示名」：官方中文名优先，缺译名的用 anime_zh.json 里的机翻标题补上，
+    再没有才退回日文名。这样表格、图表、悬停卡里不会出现大段日文。
+    """
     df = pd.read_csv(CSV, encoding="utf-8-sig")
     df["题材列表"] = df["题材"].fillna("").apply(lambda s: [t for t in s.split("/") if t])
+
+    zh = json.loads(ZH.read_text(encoding="utf-8")) if ZH.exists() else {}
+
+    def pick(row):
+        cn = row["中文名"] if isinstance(row["中文名"], str) else ""
+        if cn:
+            return cn, False
+        t = (zh.get(str(int(row["AniListID"]))) or {}).get("t") or ""
+        if t:
+            # 机翻标题里偶尔带书名号，去掉再空格归一
+            t = " ".join(re.sub(r"[《》]", "", t).split())
+            return t, True
+        return row["日文名"] if isinstance(row["日文名"], str) else "", False
+
+    picks = df.apply(pick, axis=1, result_type="expand")
+    df["显示名"] = picks[0]
+    df["译名"] = picks[1]
     return df
 
 
-def to_records(df: pd.DataFrame, media: dict | None = None) -> list:
+TAG_RE = re.compile(r"<[^>]+>")
+
+
+def clean_text(s: str) -> str:
+    """去掉简介里残留的 <br> 之类标签、剧透标记与多余空白。"""
+    s = TAG_RE.sub(" ", s or "")
+    s = s.replace("~!", "").replace("!~", "")
+    return " ".join(s.split())
+
+
+def to_records(df: pd.DataFrame, media: dict | None = None, zh: dict | None = None) -> list:
     """压成前端精简记录，字段名尽量短以控制体积。
     k 为检索用文本（含日文转简体后的版本），只在筛选时使用，不显示。
-    cov / desc 来自 anime_media.json，供结果表悬停卡显示封面与简介。"""
+    cov 来自 anime_media.json；desc 取 anime_zh.json 的中文简介。
+    tr 标记当前显示名是否为机翻（悬停卡上要注明）。"""
     media = media or {}
+    zh = zh or {}
     recs = []
     for r in df.itertuples(index=False):
-        cn = r.中文名 if isinstance(r.中文名, str) else ""
+        cn = clean_text(r.显示名) if isinstance(r.显示名, str) else ""
         jp = r.日文名 if isinstance(r.日文名, str) else ""
         ro = r.罗马音 if isinstance(r.罗马音, str) else ""
         aid = int(r.AniListID) if not pd.isna(r.AniListID) else None
         extra = media.get(str(aid), {}) if aid else {}
+        trans = zh.get(str(aid), {}) if aid else {}
         recs.append({
             "n": cn,
             "jp": jp,
@@ -94,7 +129,8 @@ def to_records(df: pd.DataFrame, media: dict | None = None) -> list:
             # AniList 条目 id：结果表点作品名时跳 anilist.co/anime/{id}
             "aid": aid,
             "cov": extra.get("c", ""),
-            "desc": extra.get("d", ""),
+            "desc": clean_text(trans.get("d") or ""),
+            "tr": 1 if bool(r.译名) else 0,
             "y": int(r.年份),
             "s": r.季度,
             "sc": None if pd.isna(r.全球评分) else round(float(r.全球评分), 1),
@@ -152,7 +188,7 @@ def studio_top(df: pd.DataFrame, k: int = 10):
 def top_score_rows(df: pd.DataFrame, k: int = 10):
     """评分最高的 k 部：只统计有评分的，并列时按热度（popularity）降序。"""
     d = df[df["全球评分"].notna()].sort_values(["全球评分", "热度"], ascending=False).head(k)
-    names = [cn if isinstance(cn, str) and cn else jp for cn, jp in zip(d["中文名"], d["日文名"])]
+    names = [n if isinstance(n, str) and n else jp for n, jp in zip(d["显示名"], d["日文名"])]
     # 用字符串保留一位小数：前端深拷贝 option 时函数型 formatter 会被 JSON 丢掉，
     # 而数值 9 会被渲染成「9」，与表格里的「9.0」对不上
     scores = [f"{float(v):.1f}" for v in d["全球评分"]]
@@ -400,7 +436,8 @@ def embed(chart, stable_id: str) -> str:
 def main():
     df = load_data()
     media = json.loads(MEDIA.read_text(encoding="utf-8")) if MEDIA.exists() else {}
-    records = to_records(df, media)
+    zh = json.loads(ZH.read_text(encoding="utf-8")) if ZH.exists() else {}
+    records = to_records(df, media, zh)
     CurrentConfig.ONLINE_HOST = "https://assets.pyecharts.org/assets/v6/"
 
     # 关闭初始动画：筛选时是整体替换 option，动画会让数据与坐标轴短暂错位
@@ -1007,8 +1044,9 @@ function fillCard(r) {
   ].filter(Boolean).map(b => `<span>${esc(b)}</span>`);
   if (r.sc !== null) bits.push(`<span>评分 <b>${r.sc.toFixed(1)}</b></span>`);
   $('hov-m').innerHTML = bits.join('');
-  $('hov-d').textContent = r.desc || 'AniList 暂无简介。';
-  $('hov-src').textContent = r.desc ? '封面与简介：AniList（简介为英文原文）' : '封面：AniList';
+  $('hov-d').textContent = r.desc || '暂无中文简介。';
+  $('hov-src').textContent = (r.tr ? '译名为机器翻译' : '')
+    + (r.desc ? (r.tr ? '；' : '') + '简介由 AniList 原文机器翻译' : '封面：AniList');
 }
 
 function placeCard(tr) {
