@@ -33,6 +33,7 @@ from pyecharts.globals import CurrentConfig
 # ---------------------------------------------------------------- 路径与常量
 ROOT = Path(__file__).resolve().parent.parent
 CSV = ROOT / "data" / "anime_2023_2026.csv"
+MEDIA = ROOT / "data" / "anime_media.json"      # 悬停卡用的封面与简介（fetch_media.py 产出）
 OUT = ROOT / "日本新番数据看板_pyecharts.html"
 
 # 配色：主蓝、辅浅蓝、青绿、橙、紫
@@ -73,21 +74,27 @@ def load_data() -> pd.DataFrame:
     return df
 
 
-def to_records(df: pd.DataFrame) -> list:
+def to_records(df: pd.DataFrame, media: dict | None = None) -> list:
     """压成前端精简记录，字段名尽量短以控制体积。
-    k 为检索用文本（含日文转简体后的版本），只在筛选时使用，不显示。"""
+    k 为检索用文本（含日文转简体后的版本），只在筛选时使用，不显示。
+    cov / desc 来自 anime_media.json，供结果表悬停卡显示封面与简介。"""
+    media = media or {}
     recs = []
     for r in df.itertuples(index=False):
         cn = r.中文名 if isinstance(r.中文名, str) else ""
         jp = r.日文名 if isinstance(r.日文名, str) else ""
         ro = r.罗马音 if isinstance(r.罗马音, str) else ""
+        aid = int(r.AniListID) if not pd.isna(r.AniListID) else None
+        extra = media.get(str(aid), {}) if aid else {}
         recs.append({
             "n": cn,
             "jp": jp,
             "ro": ro,
             "k": search_key(cn, jp, ro),
             # AniList 条目 id：结果表点作品名时跳 anilist.co/anime/{id}
-            "aid": int(r.AniListID) if not pd.isna(r.AniListID) else None,
+            "aid": aid,
+            "cov": extra.get("c", ""),
+            "desc": extra.get("d", ""),
             "y": int(r.年份),
             "s": r.季度,
             "sc": None if pd.isna(r.全球评分) else round(float(r.全球评分), 1),
@@ -392,7 +399,8 @@ def embed(chart, stable_id: str) -> str:
 
 def main():
     df = load_data()
-    records = to_records(df)
+    media = json.loads(MEDIA.read_text(encoding="utf-8")) if MEDIA.exists() else {}
+    records = to_records(df, media)
     CurrentConfig.ONLINE_HOST = "https://assets.pyecharts.org/assets/v6/"
 
     # 关闭初始动画：筛选时是整体替换 option，动画会让数据与坐标轴短暂错位
@@ -564,6 +572,29 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tname a:hover .ext{color:var(--brand);}
   .tip{font-weight:400;font-size:11.5px;color:#94A3B8;margin-left:8px;}
   .tjp{display:block;font-size:11px;color:#94A3B8;margin-top:1px;}
+
+  /* 悬停卡：鼠标停在结果行上，向下浮出封面与简介 */
+  .hovers{
+    position:fixed;z-index:80;width:600px;max-width:calc(100vw - 24px);
+    background:#fff;border:1px solid var(--line);border-radius:14px;
+    box-shadow:0 20px 44px rgba(15,23,42,.18);
+    padding:13px 15px;display:flex;gap:13px;
+    opacity:0;transform:translateY(-6px);visibility:hidden;pointer-events:none;
+    transition:opacity .14s ease,transform .14s ease;
+  }
+  .hovers.on{opacity:1;transform:translateY(0);visibility:visible;}
+  .hovers img{width:82px;height:116px;object-fit:cover;border-radius:9px;background:var(--soft);flex:0 0 82px;}
+  .hovers .hc{min-width:0;flex:1;}
+  .hovers .hc-t{font-size:13.5px;font-weight:600;line-height:1.35;}
+  .hovers .hc-jp{font-size:11.5px;color:#94A3B8;margin-top:2px;}
+  .hovers .hc-m{font-size:11.5px;color:var(--sub);margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 10px;}
+  .hovers .hc-m b{color:#334155;font-weight:600;}
+  .hovers .hc-d{
+    font-size:12px;line-height:1.62;color:#475569;margin-top:7px;padding-top:7px;
+    border-top:1px dashed var(--line);
+    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
+  }
+  .hovers .hc-src{font-size:10.5px;color:#B6C2D2;margin-top:5px;}
   .score{font-variant-numeric:tabular-nums;font-weight:600;}
   .empty{padding:26px;text-align:center;color:var(--sub);font-size:13px;}
   .more{padding:13px;text-align:center;border-top:1px solid #F4F7FB;display:flex;gap:10px;justify-content:center;align-items:center;}
@@ -664,7 +695,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 
   <section class="result">
     <div class="head">
-      <h3>筛选结果<span class="tip">点击作品名可在 AniList 查看详情</span></h3>
+      <h3>筛选结果<span class="tip">鼠标停在行上看封面与简介｜点击作品名在 AniList 查看详情</span></h3>
       <span class="count" id="count"></span>
     </div>
     <div id="table-box"></div>
@@ -675,6 +706,17 @@ TEMPLATE = r"""<!DOCTYPE html>
     2026 年秋冬档部分作品尚未开播；中文译名仅覆盖已引进作品，无译名时显示日文原名。
   </footer>
   </main>
+  </div>
+
+  <div class="hovers" id="hov">
+    <img id="hov-img" alt="封面"/>
+    <div class="hc">
+      <div class="hc-t" id="hov-t"></div>
+      <div class="hc-jp" id="hov-jp"></div>
+      <div class="hc-m" id="hov-m"></div>
+      <div class="hc-d" id="hov-d"></div>
+      <div class="hc-src" id="hov-src"></div>
+    </div>
   </div>
 </div>
 
@@ -882,9 +924,11 @@ function texts(a) {
 const PAGE = 50;          // 结果表首屏条数
 let shown = PAGE;         // 当前已展示条数
 let lastSig = '';         // 上次渲染时的筛选条件签名，用于判断是否需要重置分页
+let DISPLAYED = [];       // 当前表格里实际渲染的记录，悬停时按行号取用
 
 function table(rows) {
   const box = $('table-box');
+  hideCard();                       // 表格重绘时收起悬停卡，避免指向已消失的行
   $('count').textContent = `命中 ${rows.length} 部 / 共 ${DATA.length} 部`;
   if (!rows.length) {
     box.innerHTML = '<div class="empty">没有符合当前条件的作品，试试放宽筛选</div>';
@@ -892,15 +936,16 @@ function table(rows) {
   }
   const all = rows.slice().sort((a, b) => (b.sc ?? -1) - (a.sc ?? -1));
   const list = all.slice(0, shown);
+  DISPLAYED = list;
   let html = '<table><thead><tr><th>作品</th><th>年份</th><th>季度</th><th>评分</th><th>话数</th><th>制作公司</th><th>原作</th></tr></thead><tbody>';
-  list.forEach(r => {
+  list.forEach((r, i) => {
     const name = r.n || r.jp;
     const jp = r.n && r.jp && r.n !== r.jp ? `<span class="tjp">${r.jp}</span>` : '';
     const url = r.aid ? `https://anilist.co/anime/${r.aid}/` : '';
     const nameHtml = url
       ? `<a href="${url}" target="_blank" rel="noopener noreferrer" title="在 AniList 查看详情">${esc(name)}<i class="ext">↗</i></a>`
       : esc(name);
-    html += `<tr>
+    html += `<tr data-i="${i}">
       <td><span class="tname">${nameHtml}</span>${jp}</td>
       <td>${r.y}</td><td>${r.s}</td>
       <td class="score">${r.sc === null ? '–' : r.sc.toFixed(1)}</td>
@@ -930,6 +975,67 @@ function table(rows) {
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 }
+
+/* ---------------- 结果行悬停卡 ---------------- */
+/* 卡片是 fixed 定位的浮层而非「把行撑高」：展开会挤动下面的行，
+   鼠标容易被推走导致闪烁，浮层则不会触发重排。 */
+let hoverTr = null, hoverTimer = null;
+
+function hideCard() {
+  if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+  hoverTr = null;
+  const c = $('hov');
+  if (c) c.classList.remove('on');
+}
+
+function fillCard(r) {
+  const img = $('hov-img');
+  if (r.cov) {
+    img.src = r.cov;
+    img.style.display = '';
+  } else {
+    img.removeAttribute('src');
+    img.style.display = 'none';
+  }
+  $('hov-t').textContent = r.n || r.jp;
+  $('hov-jp').textContent = (r.n && r.jp && r.n !== r.jp) ? r.jp : '';
+  const bits = [
+    `${r.y} ${r.s}`,
+    r.ep ? `${r.ep} 话` : '',
+    r.stu || '',
+    (r.g || []).slice(0, 3).join(' / ')
+  ].filter(Boolean).map(b => `<span>${esc(b)}</span>`);
+  if (r.sc !== null) bits.push(`<span>评分 <b>${r.sc.toFixed(1)}</b></span>`);
+  $('hov-m').innerHTML = bits.join('');
+  $('hov-d').textContent = r.desc || 'AniList 暂无简介。';
+  $('hov-src').textContent = r.desc ? '封面与简介：AniList（简介为英文原文）' : '封面：AniList';
+}
+
+function placeCard(tr) {
+  const card = $('hov');
+  card.classList.add('on');            // 先显示再量高度，才能判断放上还是放下
+  const b = tr.getBoundingClientRect();
+  const h = card.offsetHeight, w = card.offsetWidth;
+  let top = b.bottom + 6;
+  if (top + h > window.innerHeight - 10) top = Math.max(10, b.top - h - 6);
+  const left = Math.min(Math.max(12, b.left + 16), window.innerWidth - w - 12);
+  card.style.top = top + 'px';
+  card.style.left = left + 'px';
+}
+
+$('table-box').addEventListener('mouseover', e => {
+  const tr = e.target.closest('tr[data-i]');
+  if (!tr || tr === hoverTr) return;   // 同一行内移动不重绘
+  hoverTr = tr;
+  if (hoverTimer) clearTimeout(hoverTimer);
+  // 稍微延迟，快速划过整张表时不至于一路闪卡片
+  hoverTimer = setTimeout(() => {
+    const r = DISPLAYED[+tr.dataset.i];
+    if (r) { fillCard(r); placeCard(tr); }
+  }, 90);
+});
+$('table-box').addEventListener('mouseleave', hideCard);
+window.addEventListener('scroll', hideCard, { passive: true });
 
 /* ---------------- 渲染主流程 ---------------- */
 let timer = null;
